@@ -443,11 +443,14 @@ export default async function Home() {
 
       {/* ── FOOTER ── */}
       <footer className="relative z-10 border-t border-[#E4E4E7] py-8 px-6">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto flex flex-col lg:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <Image src="/images/logo.png" alt="ChatAziendale.it" width={28} height={28} className="opacity-60" />
             <span className="text-sm text-[#71717A]">{tc("copyright")}</span>
           </div>
+          <a href="https://niuexa.ai/" className="shrink-0 text-sm text-[#52525B] underline underline-offset-4 hover:text-[#0A3D38]">
+            Powered by Niuexa
+          </a>
           <div className="flex items-center gap-6">
             <Link href="/docs" className="text-sm text-[#71717A] hover:text-[#3F3F46] transition-colors duration-200">{tc("docs")}</Link>
             <Link href="/privacy" className="text-sm text-[#71717A] hover:text-[#3F3F46] transition-colors duration-200">{tc("privacy")}</Link>
