@@ -46,6 +46,7 @@ export default async function RootLayout({
   return (
     <html lang={locale}>
       <head>
+        <meta name="google-site-verification" content="HBuRapLOU13G9zbD5XcOwCFd1VoUXdBvbS_lL287Cn0" />
         <link rel="preconnect" href="https://chatniuexa.onrender.com" crossOrigin="anonymous" />
         <link rel="preconnect" href="https://prod.spline.design" />
         <link rel="dns-prefetch" href="https://chatniuexa.onrender.com" />
