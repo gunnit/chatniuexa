@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useRef, Suspense, lazy } from 'react'
+import { Component, useState, useRef, Suspense, lazy } from 'react'
+import Image from 'next/image'
 import type { Application } from '@splinetool/runtime'
 
 const Spline = lazy(() => import('@splinetool/react-spline'))
@@ -38,7 +39,34 @@ const ROBOT_COLORS: { name: string; layer: number; color: string }[] = [
   { name: 'Body Circle_1', layer: 2, color: '#0F766E' },
 ]
 
-export function SplineScene() {
+// React Spline rethrows failed scene downloads during render. Keep both
+// the lazy import and the loading indicator inside this boundary.
+export class SplineScene extends Component {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  render() {
+    if (this.state.failed) {
+      return (
+        <Image
+          src="/images/illustration-chatbot.png"
+          alt=""
+          width={1024}
+          height={1024}
+          unoptimized
+          className="w-full h-full object-contain mix-blend-multiply"
+        />
+      )
+    }
+
+    return <AnimatedRobot />
+  }
+}
+
+function AnimatedRobot() {
   const [loaded, setLoaded] = useState(false)
   const splineRef = useRef<Application | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
