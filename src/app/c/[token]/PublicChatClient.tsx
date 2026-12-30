@@ -553,35 +553,6 @@ export default function PublicChatClient({ chatbot }: { chatbot: ChatbotConfig }
               </div>
             )}
           </div>
-          {lastMessage?.role === 'assistant' && !!lastMessage.messageId && !lastMessage.unavailable && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                marginLeft: 6,
-                padding: '3px 10px',
-                background: `${accent}14`,
-                borderRadius: 999,
-                fontSize: 10.5,
-                color: accent,
-                fontWeight: 700,
-                letterSpacing: 0.4,
-                flexShrink: 0,
-              }}
-            >
-              <span
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: 3,
-                  background: accent,
-                  animation: 'v2pulse 2s infinite ease-in-out',
-                }}
-              />
-              ONLINE
-            </div>
-          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
@@ -973,10 +944,6 @@ export default function PublicChatClient({ chatbot }: { chatbot: ChatbotConfig }
       </div>
 
       <style jsx global>{`
-        @keyframes v2pulse {
-          0%, 100% { opacity: 1; }
-          50% { opacity: 0.4; }
-        }
         @keyframes v2breathe {
           0%, 100% { transform: scale(1); }
           50% { transform: scale(1.045); }
