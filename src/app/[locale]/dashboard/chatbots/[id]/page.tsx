@@ -387,6 +387,8 @@ export default function ChatbotConfigPage({
       // Update local state from server response to ensure consistency
       if (responseData.chatbot) {
         setChatbot(responseData.chatbot)
+        // Another editor may have changed the model while this tab was open.
+        setModel((current) => current === model ? responseData.chatbot.model : current)
         setSuggestedPrompts(responseData.chatbot.suggestedPrompts || [])
       }
 
@@ -641,6 +643,7 @@ export default function ChatbotConfigPage({
               <ChatModelPicker
                 value={model}
                 saved={chatbot.model}
+                disabled={saving}
                 enterpriseEnabled={enterpriseEnabled}
                 onChange={setModel}
               />

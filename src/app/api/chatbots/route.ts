@@ -4,7 +4,7 @@ import { prisma } from '@/lib/db'
 import { z } from 'zod'
 import { getPlanLimits, type PlanId } from '@/lib/plans'
 import { isSelectableChatModel } from '@/lib/models'
-import { enterpriseModelsEnabled } from '@/lib/chat/model-access'
+import { enterpriseModelsEnabled, modelForChatbot } from '@/lib/chat/model-access'
 
 // GET /api/chatbots - List all chatbots for the tenant
 export async function GET() {
@@ -17,13 +17,19 @@ export async function GET() {
     where: { tenantId: session.user.tenantId },
     orderBy: { createdAt: 'desc' },
     include: {
+      tenant: { select: { plan: true } },
       _count: {
         select: { conversations: true },
       },
     },
   })
 
-  return NextResponse.json({ chatbots })
+  return NextResponse.json({
+    chatbots: chatbots.map(({ tenant, ...bot }) => ({
+      ...bot,
+      effectiveModel: modelForChatbot({ ...bot, tenant }),
+    })),
+  })
 }
 
 // POST /api/chatbots - Create a new chatbot

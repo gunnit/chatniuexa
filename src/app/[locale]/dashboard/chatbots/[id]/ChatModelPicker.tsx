@@ -6,11 +6,12 @@ import { CHAT_MODELS, DEFAULT_CHAT_MODEL, effectiveChatModel, getChatModel, isSe
 interface Props {
   value: string
   saved: string
+  disabled?: boolean
   enterpriseEnabled: boolean
   onChange: (value: string) => void
 }
 
-export default function ChatModelPicker({ value, saved, enterpriseEnabled, onChange }: Props) {
+export default function ChatModelPicker({ value, saved, disabled, enterpriseEnabled, onChange }: Props) {
   const t = useTranslations('chatbotDetail')
   const choices = CHAT_MODELS.filter((m) => isSelectableChatModel(m.id, enterpriseEnabled))
   const previous = !isSelectableChatModel(saved, enterpriseEnabled)
@@ -19,7 +20,7 @@ export default function ChatModelPicker({ value, saved, enterpriseEnabled, onCha
   const fallback = effectiveChatModel(saved, enterpriseEnabled) !== saved
 
   return (
-    <fieldset className="min-w-0">
+    <fieldset disabled={disabled} className="min-w-0 disabled:opacity-70">
       <legend className="text-sm font-medium text-slate-700">{t('model')}</legend>
       <div className="mt-2 space-y-2">
         {choices.map((m) => (
