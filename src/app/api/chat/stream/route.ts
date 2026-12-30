@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { generateQueryEmbedding, prepareStreamingContextWithEmbedding, generateStreamingChatResponse } from '@/lib/chat/rag'
 import { buildChatbotTools } from '@/lib/chat/tools'
+import { modelForChatbot } from '@/lib/chat/model-access'
 import { generateStreamingChatResponseWithTools } from '@/lib/chat/responses'
 import { chronologicalHistory, recentMessagesInclude } from '@/lib/chat/history'
 import { getLinkRewrite } from '@/lib/chat/member-links'
@@ -44,7 +45,10 @@ export async function POST(request: NextRequest) {
     const { chatbotId, sessionId, message } = chatSchema.parse(body)
 
     // Fetch chatbot first so we can verify origin before doing any expensive work
-    const chatbot = await prisma.chatbot.findUnique({ where: { id: chatbotId } })
+    const chatbot = await prisma.chatbot.findUnique({
+      where: { id: chatbotId },
+      include: { tenant: { select: { plan: true } } },
+    })
 
     if (!chatbot) {
       return NextResponse.json(
@@ -62,10 +66,11 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const model = modelForChatbot(chatbot)
     // Phase 2: Fire remaining independent work in parallel
     const embeddingPromise = generateQueryEmbedding(message)
     const conversationPromise = getOrCreateConversation(chatbotId, sessionId)
-    const usagePromise = logUsage({ tenantId: chatbot.tenantId, chatbotId: chatbot.id, type: 'chat', tokens: 500, model: chatbot.model })
+    const usagePromise = logUsage({ tenantId: chatbot.tenantId, chatbotId: chatbot.id, type: 'chat', tokens: 500, model })
     const ragPromise = embeddingPromise.then((embedding) =>
       prepareStreamingContextWithEmbedding(chatbot.tenantId, embedding, { userMessage: message }),
     )
@@ -116,7 +121,7 @@ export async function POST(request: NextRequest) {
     const stream = tools.length > 0
       ? await generateStreamingChatResponseWithTools(context, message, history, {
           systemPrompt: chatbot.systemPrompt || undefined,
-          model: chatbot.model,
+          model,
           temperature: chatbot.temperature,
           tools,
           onUsage,
@@ -124,7 +129,7 @@ export async function POST(request: NextRequest) {
         })
       : await generateStreamingChatResponse(context, message, history, {
           systemPrompt: chatbot.systemPrompt || undefined,
-          model: chatbot.model,
+          model,
           temperature: chatbot.temperature,
           onUsage,
           rewriteLink,

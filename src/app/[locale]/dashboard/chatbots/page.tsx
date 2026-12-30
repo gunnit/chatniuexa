@@ -9,6 +9,7 @@ interface Chatbot {
   name: string
   description?: string
   model: string
+  effectiveModel?: string
   createdAt: string
   _count: {
     conversations: number
@@ -209,7 +210,7 @@ export default function ChatbotsPage() {
                 )}
 
                 <div className="flex items-center gap-2 text-xs text-slate-400 mb-4">
-                  <span className="px-2 py-1 rounded-lg bg-slate-100">{chatbot.model}</span>
+                  <span className="px-2 py-1 rounded-lg bg-slate-100">{chatbot.effectiveModel ?? chatbot.model}</span>
                   <span>{new Date(chatbot.createdAt).toLocaleDateString()}</span>
                 </div>
 

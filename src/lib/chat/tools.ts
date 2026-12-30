@@ -14,6 +14,7 @@ export interface ToolChatbot {
   id: string
   tenantId: string
   webSearchEnabled: boolean
+  tenant?: { plan: string }
 }
 
 // Cheap model used only for on-demand MCP tool discovery.
@@ -81,7 +82,7 @@ export function isSafeMcpUrl(raw: string): boolean {
  * Chat Completions path, so non-tool bots are completely unaffected.
  */
 export async function buildChatbotTools(chatbot: ToolChatbot): Promise<ResponsesTool[]> {
-  const tenant = await prisma.tenant.findUnique({
+  const tenant = chatbot.tenant ?? await prisma.tenant.findUnique({
     where: { id: chatbot.tenantId },
     select: { plan: true },
   })

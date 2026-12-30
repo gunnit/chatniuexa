@@ -3,7 +3,8 @@
 import { useEffect, useState, use } from 'react'
 import { Link } from '@/i18n/navigation'
 import { useTranslations } from 'next-intl'
-import { CHAT_MODELS, DEFAULT_CHAT_MODEL, getChatModel, supportsTemperature } from '@/lib/models'
+import { DEFAULT_CHAT_MODEL, effectiveChatModel, supportsTemperature } from '@/lib/models'
+import ChatModelPicker from './ChatModelPicker'
 import McpServersManager from './McpServersManager'
 
 interface Chatbot {
@@ -240,6 +241,7 @@ export default function ChatbotConfigPage({
   const [systemPrompt, setSystemPrompt] = useState('')
   const [temperature, setTemperature] = useState(0.7)
   const [model, setModel] = useState(DEFAULT_CHAT_MODEL)
+  const [enterpriseEnabled, setEnterpriseEnabled] = useState(false)
   const [primaryColor, setPrimaryColor] = useState('#6366f1')
   const [secondaryColor, setSecondaryColor] = useState('#6366f1')
   const [welcomeEyebrow, setWelcomeEyebrow] = useState('')
@@ -298,6 +300,7 @@ export default function ChatbotConfigPage({
           setSystemPrompt(c.systemPrompt || '')
           setTemperature(c.temperature)
           setModel(c.model)
+          setEnterpriseEnabled(data.enterpriseEnabled === true)
           setPrimaryColor(c.primaryColor || '#6366f1')
           setSecondaryColor(c.secondaryColor || '#6366f1')
           setWelcomeEyebrow(c.welcomeEyebrow ?? 'Knowledge assistant')
@@ -352,7 +355,7 @@ export default function ChatbotConfigPage({
           description: description || undefined,
           systemPrompt: systemPrompt || undefined,
           temperature,
-          model,
+          ...(model !== chatbot?.model ? { model } : {}),
           primaryColor: primaryColor || undefined,
           secondaryColor: secondaryColor || undefined,
           welcomeEyebrow: welcomeEyebrow,
@@ -383,6 +386,9 @@ export default function ChatbotConfigPage({
 
       // Update local state from server response to ensure consistency
       if (responseData.chatbot) {
+        setChatbot(responseData.chatbot)
+        // Another editor may have changed the model while this tab was open.
+        setModel((current) => current === model ? responseData.chatbot.model : current)
         setSuggestedPrompts(responseData.chatbot.suggestedPrompts || [])
       }
 
@@ -634,53 +640,35 @@ export default function ChatbotConfigPage({
           {/* Advanced Settings */}
           {activeTab === 'advanced' && (
             <div className="space-y-6">
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">{t('model')}</label>
-                <select
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition-all"
-                >
-                  <optgroup label="GPT-6">
-                    {CHAT_MODELS.filter((m) => !m.previous).map((m) => (
-                      <option key={m.id} value={m.id}>{m.label}</option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Previous generation">
-                    {CHAT_MODELS.filter((m) => m.previous).map((m) => (
-                      <option key={m.id} value={m.id}>{m.label}</option>
-                    ))}
-                  </optgroup>
-                  {/* A model we no longer offer: show it as-is rather than letting the select display the wrong option */}
-                  {!getChatModel(model) && <option value={model}>{model} (no longer offered)</option>}
-                </select>
-              </div>
+              <ChatModelPicker
+                value={model}
+                saved={chatbot.model}
+                disabled={saving}
+                enterpriseEnabled={enterpriseEnabled}
+                onChange={setModel}
+              />
 
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <label className="text-sm font-medium text-slate-700">{t('temperature')}</label>
-                  <span className="text-sm font-mono text-teal-600 bg-teal-50 px-2 py-1 rounded-lg">{temperature}</span>
+              {supportsTemperature(effectiveChatModel(model, enterpriseEnabled)) ? (
+                <div>
+                  <div className="mb-2 flex items-center justify-between">
+                    <label htmlFor="chat-temperature" className="text-sm font-medium text-slate-700">{t('temperature')}</label>
+                    <span className="rounded-lg bg-teal-50 px-2 py-1 font-mono text-sm text-teal-700">{temperature}</span>
+                  </div>
+                  <input
+                    id="chat-temperature"
+                    type="range"
+                    min="0"
+                    max="2"
+                    step="0.1"
+                    value={temperature}
+                    onChange={(e) => setTemperature(parseFloat(e.target.value))}
+                    className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-slate-200 accent-teal-600"
+                  />
+                  <p className="mt-2 text-sm text-slate-500">{t('precise')} ← → {t('creative')}</p>
                 </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="2"
-                  step="0.1"
-                  value={temperature}
-                  onChange={(e) => setTemperature(parseFloat(e.target.value))}
-                  disabled={!supportsTemperature(model)}
-                  className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-teal-600 disabled:opacity-50 disabled:cursor-not-allowed"
-                />
-                <p className="text-sm text-slate-500 mt-2">{t('precise')} ← → {t('creative')}</p>
-                {!supportsTemperature(model) && (
-                  <p className="text-xs text-amber-600 mt-2.5 flex items-center gap-1.5">
-                    <svg className="w-3.5 h-3.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
-                    </svg>
-                    {t('temperatureUnsupported')}
-                  </p>
-                )}
-              </div>
+              ) : (
+                <p className="text-sm text-slate-600">{t('temperatureUnsupported')}</p>
+              )}
 
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-2">{t('systemPrompt')}</label>
