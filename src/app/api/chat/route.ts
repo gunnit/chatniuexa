@@ -8,6 +8,7 @@ import { chronologicalHistory, recentMessagesInclude } from '@/lib/chat/history'
 import { getLinkRewrite } from '@/lib/chat/member-links'
 import { generateFollowUpSuggestions } from '@/lib/chat/suggestions'
 import { logUsage, recordAuxiliaryChatUsage, settleChatUsage, type TokenUsage } from '@/lib/usage'
+import { providerErrorResponse, type PendingChat } from '@/lib/chat/provider-response'
 import { getCorsHeaders } from '@/lib/cors'
 import { isChatbotOriginAllowed } from '@/lib/origin'
 import { rateLimit } from '@/lib/rate-limit'
@@ -40,6 +41,7 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  let pending: PendingChat | undefined
   try {
     const body = await request.json()
     const { chatbotId, sessionId, message } = chatSchema.parse(body)
@@ -68,7 +70,7 @@ export async function POST(request: NextRequest) {
 
     const model = modelForChatbot(chatbot)
     // Check usage limits (estimate ~500 tokens per message)
-    const usageCheck = await logUsage({
+    const usagePromise = logUsage({
       tenantId: chatbot.tenantId,
       chatbotId: chatbot.id,
       type: 'chat',
@@ -76,6 +78,8 @@ export async function POST(request: NextRequest) {
       model,
     })
 
+    const usageCheck = await usagePromise
+    pending = { chatbotId, message, headers: corsHeaders, usage: usagePromise }
     if (!usageCheck.allowed) {
       return NextResponse.json(
         { error: usageCheck.reason || 'Usage limit exceeded' },
@@ -149,6 +153,7 @@ export async function POST(request: NextRequest) {
       })
     }
 
+    pending = undefined // the model completed successfully
     // Replace the up-front estimate with the tokens OpenAI reported (best effort)
     if (response.usage) void settleChatUsage(usageCheck.reservation, response.usage)
 
@@ -208,7 +213,9 @@ export async function POST(request: NextRequest) {
       { headers: corsHeaders }
     )
   } catch (error) {
-    const fallbackHeaders = getCorsHeaders(origin)
+    const unavailable = await providerErrorResponse(error, pending)
+    if (unavailable) return unavailable
+    const fallbackHeaders = pending?.headers ?? getCorsHeaders(origin)
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         { error: 'Invalid input', details: error.issues },

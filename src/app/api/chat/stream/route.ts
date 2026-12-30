@@ -8,6 +8,7 @@ import { chronologicalHistory, recentMessagesInclude } from '@/lib/chat/history'
 import { getLinkRewrite } from '@/lib/chat/member-links'
 import { generateFollowUpSuggestions } from '@/lib/chat/suggestions'
 import { logUsage, recordAuxiliaryChatUsage, settleChatUsage, type TokenUsage } from '@/lib/usage'
+import { providerErrorResponse, type PendingChat } from '@/lib/chat/provider-response'
 import { getCorsHeaders } from '@/lib/cors'
 import { isChatbotOriginAllowed } from '@/lib/origin'
 import { rateLimit } from '@/lib/rate-limit'
@@ -40,6 +41,7 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  let pending: PendingChat | undefined
   try {
     const body = await request.json()
     const { chatbotId, sessionId, message } = chatSchema.parse(body)
@@ -71,6 +73,7 @@ export async function POST(request: NextRequest) {
     const embeddingPromise = generateQueryEmbedding(message)
     const conversationPromise = getOrCreateConversation(chatbotId, sessionId)
     const usagePromise = logUsage({ tenantId: chatbot.tenantId, chatbotId: chatbot.id, type: 'chat', tokens: 500, model })
+    pending = { chatbotId, message, headers: corsHeaders, usage: usagePromise }
     const ragPromise = embeddingPromise.then((embedding) =>
       prepareStreamingContextWithEmbedding(chatbot.tenantId, embedding, { userMessage: message }),
     )
@@ -134,6 +137,8 @@ export async function POST(request: NextRequest) {
           onUsage,
           rewriteLink,
         })
+
+    pending = undefined // stream accepted, onUsage handles the actual charge
 
     // Create a TransformStream to capture the full response for saving
     let fullContent = ''
@@ -263,7 +268,9 @@ export async function POST(request: NextRequest) {
       },
     })
   } catch (error) {
-    const fallbackHeaders = getCorsHeaders(origin)
+    const unavailable = await providerErrorResponse(error, pending)
+    if (unavailable) return unavailable
+    const fallbackHeaders = pending?.headers ?? getCorsHeaders(origin)
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         { error: 'Invalid input', details: error.issues },
