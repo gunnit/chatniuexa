@@ -50,6 +50,10 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/api/chat/stream') {
     const msg = body.message
+    if (msg.includes('UNAVAILABLE')) {
+      res.writeHead(503, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ code: 'CHAT_UNAVAILABLE', error: 'Chat is temporarily unavailable. [Events](https://www.italchamber.org.sg/events)' }))
+    }
     if (msg.includes('FALLBACK')) {
       res.writeHead(500, { 'content-type': 'application/json' })
       return res.end('{"error":"boom"}')
@@ -194,6 +198,15 @@ try {
     await ask('FALLBACK please')
     await page.locator('.followup', { hasText: 'Fallback chip two?' }).waitFor()
     assert.equal(await page.locator('.bot-bubble strong', { hasText: 'answer' }).count(), 1)
+  })
+
+  await step('provider refusal shows a useful link without retrying the same request', async () => {
+    await ask('UNAVAILABLE')
+    const link = page.locator('.bot-bubble a', { hasText: 'Events' })
+    await link.waitFor()
+    assert.equal(await link.getAttribute('href'), 'https://www.italchamber.org.sg/events')
+    assert.equal(requests.filter(r => r.body?.message === 'UNAVAILABLE').length, 1)
+    assert.equal(await input.isDisabled(), false)
   })
 
   await step('no page errors', async () => {

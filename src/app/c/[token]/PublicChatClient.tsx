@@ -262,6 +262,16 @@ export default function PublicChatClient({ chatbot }: { chatbot: ChatbotConfig }
         })
         if (stale()) return
 
+        if (res.status === 503 || res.status === 429) {
+          const problem = await res.json().catch(() => null)
+          if (stale()) return
+          const content = problem?.code === 'CHAT_UNAVAILABLE' && typeof problem.error === 'string'
+            ? problem.error
+            : 'Chat is temporarily unavailable. Please try again later.'
+          setMessages((prev) => [...prev, { id: assistantMsgId, role: 'assistant', content }])
+          return
+        }
+
         if (!res.ok) {
           const fallbackRes = await fetch('/api/chat', {
             method: 'POST',

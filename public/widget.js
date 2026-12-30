@@ -1186,6 +1186,17 @@
       if (stale()) return;
       hideThinking();
 
+      // Both chat routes share provider and tenant limits. Do not book a second request.
+      if (res.status === 503 || res.status === 429) {
+        const problem = await res.json().catch(() => null);
+        if (stale()) return;
+        const notice = problem?.code === 'CHAT_UNAVAILABLE' && typeof problem.error === 'string'
+          ? problem.error
+          : 'Chat is temporarily unavailable. Please try again later.';
+        renderBotMessage(notice, null, null, null);
+        return;
+      }
+
       if (!res.ok || !res.body) {
         const fb = await fetch(baseUrl + '/api/chat', {
           method: 'POST',

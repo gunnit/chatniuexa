@@ -6,6 +6,7 @@ import { NextRequest } from 'next/server'
 import { createHmac } from 'node:crypto'
 import { encryptToken } from '../whatsapp'
 
+let rejectEmbeddings = false
 let onDelivery: (answer: string) => void
 
 let chatbot: { model: string; tenantId: string; tenant: { plan: string }; webSearchEnabled: boolean }
@@ -42,6 +43,11 @@ before(async () => {
   } })
   globalThis.fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input)
+    if (rejectEmbeddings && url.endsWith('/embeddings')) {
+      return Response.json({ error: {
+        code: 'credit_balance_exhausted', type: 'insufficient_quota', message: 'private billing detail',
+      } }, { status: 429, headers: { 'x-should-retry': 'false' } })
+    }
     if (url.endsWith('/embeddings')) return Response.json({ data: [{ embedding: 'AACAPw==' }] })
     if (url.startsWith('https://graph.facebook.com/')) {
       onDelivery(JSON.parse(String(init?.body)).text.body)
@@ -134,5 +140,30 @@ for (const webSearchEnabled of [false, true]) {
     assert.equal(sent.model, 'gpt-6-luna')
     assert.equal('tools' in sent, webSearchEnabled)
     assert.deepEqual(settled, { tokens: 1200, cost: 0.0002 })
+  })
+}
+
+for (const streaming of [false, true]) {
+  test(`embedding quota rejection, stream=${streaming}: preserve CORS and settle zero tokens`, async () => {
+    chatbot = { model: 'gpt-6-luna', tenantId: 'enabled', tenant: { plan: 'free' }, webSearchEnabled: false }
+    settled = null
+    rejectEmbeddings = true
+    try {
+      const request = new NextRequest('https://example.org/api/chat' + (streaming ? '/stream' : ''), {
+        method: 'POST',
+        headers: { origin: 'https://example.org', 'x-forwarded-for': '192.0.2.15' },
+        body: JSON.stringify({ chatbotId: 'bot', sessionId: 'quota-test', message: 'Dove trovo i soci?' }),
+      })
+      const response = await (streaming ? stream : chat)(request)
+      assert.equal(response.status, 503)
+      assert.equal(response.headers.get('access-control-allow-origin'), 'https://example.org')
+      const body = await response.json()
+      assert.equal(body.code, 'CHAT_UNAVAILABLE')
+      assert.match(body.error, /temporaneamente/)
+      assert.doesNotMatch(JSON.stringify(body), /private billing detail|insufficient_quota|credit_balance_exhausted/)
+      assert.deepEqual(settled, { tokens: 0, cost: 0 })
+    } finally {
+      rejectEmbeddings = false
+    }
   })
 }
