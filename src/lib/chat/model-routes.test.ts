@@ -3,6 +3,10 @@
 import { before, test, after, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { NextRequest } from 'next/server'
+import { createHmac } from 'node:crypto'
+import { encryptToken } from '../whatsapp'
+
+let onDelivery: (answer: string) => void
 
 let chatbot: { model: string; tenantId: string; tenant: { plan: string }; webSearchEnabled: boolean }
 let sent: Record<string, unknown>
@@ -12,11 +16,17 @@ let stream: typeof import('@/app/api/chat/stream/route').POST
 
 before(async () => {
   // The app's rate limiter schedules cleanup intervals for its server lifetime.
-  mock.timers.enable({ apis: ['setInterval'] })
+  mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  process.env.META_APP_SECRET = 'fixture'
+  process.env.WHATSAPP_ENCRYPTION_KEY = 'ab'.repeat(32)
   process.env.OPENAI_API_KEY = 'test-key'
   process.env.ASTRA_TENANT_IDS = 'enabled'
   Object.assign(globalThis, { prisma: {
     chatbot: { findUnique: async () => ({ ...chatbot, id: 'bot', temperature: 0.4, allowedDomains: ['example.org'] }) },
+    whatsAppConfig: { findFirst: async () => ({
+      chatbot: { ...chatbot, id: 'bot', temperature: 0.4 },
+      phoneNumberId: 'phone', accessToken: encryptToken('fake'),
+    }) },
     chatbotMcpServer: { findMany: async () => [] },
     conversation: { findFirst: async () => ({ id: 'thread', messages: [] }) },
     message: { create: async () => ({ id: 'msg' }) },
@@ -33,6 +43,10 @@ before(async () => {
   globalThis.fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input)
     if (url.endsWith('/embeddings')) return Response.json({ data: [{ embedding: 'AACAPw==' }] })
+    if (url.startsWith('https://graph.facebook.com/')) {
+      onDelivery(JSON.parse(String(init?.body)).text.body)
+      return Response.json({ messages: [{ id: 'out' }] })
+    }
     sent = JSON.parse(String(init?.body))
     const events = (data: unknown[]) => new Response(
       data.map((e) => 'data: ' + JSON.stringify(e) + '\n\n').join('') + 'data: [DONE]\n\n',
@@ -98,4 +112,27 @@ for (const [saved, plan, effective, effort, cost] of [
       })
     }
   }
+}
+
+for (const webSearchEnabled of [false, true]) {
+  test(`WhatsApp: apply the same downgrade and usage rules, tools=${webSearchEnabled}`, { timeout: 5000 }, async () => {
+    chatbot = { model: 'gpt-6.3-astra', tenantId: 'enabled', tenant: { plan: 'pro' }, webSearchEnabled }
+    settled = null
+    sent = {}
+    const { POST } = await import('@/app/api/webhooks/whatsapp/route')
+    const body = JSON.stringify({ entry: [{ changes: [{ value: {
+      metadata: { phone_number_id: 'phone' },
+      messages: [{ id: 'fixture-' + webSearchEnabled, type: 'text', from: 'test', text: { body: 'Hello' } }],
+    } }] }] })
+    const answer = new Promise<string>((resolve) => { onDelivery = resolve })
+    const response = await POST(new NextRequest('https://example.org/api/webhooks/whatsapp', {
+      method: 'POST', body,
+      headers: { 'x-hub-signature-256': 'sha256=' + createHmac('sha256', 'fixture').update(body).digest('hex') },
+    }))
+    assert.equal(response.status, 200)
+    assert.equal(await answer, 'Hello')
+    assert.equal(sent.model, 'gpt-6-luna')
+    assert.equal('tools' in sent, webSearchEnabled)
+    assert.deepEqual(settled, { tokens: 1200, cost: 0.0002 })
+  })
 }

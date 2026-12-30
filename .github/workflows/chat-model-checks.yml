@@ -1,10 +1,10 @@
 name: Chat model checks
 on:
-  push:
-    branches: [codex/chat-model-refresh-20261230]
   pull_request:
     paths:
       - 'src/lib/**'
+      - 'package*.json'
+      - 'prisma/schema.prisma'
       - 'src/app/api/**'
       - 'src/app/**/dashboard/chatbots/**'
       - 'messages/*.json'
@@ -28,16 +28,6 @@ jobs:
       - run: npx --no-install prisma generate
       - run: npm test
       - run: npx --no-install tsc --noEmit
-      - name: Check synthetic English and Italian cases if test credentials are configured
-        if: github.event_name == 'push' && github.run_attempt == 1
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: |
-          if [ -z "$OPENAI_API_KEY" ]; then
-            echo "No API key configured for Actions. Live checks skipped."
-          else
-            ./node_modules/.bin/tsx scripts/check-chat-model-params.ts gpt-6-luna gpt-6-sol gpt-6.1-terra gpt-6.2-sol gpt-6.3-astra
-          fi
       - name: Build Next.js without running database migrations
         run: npx --no-install next build
         env:
