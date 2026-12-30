@@ -3,6 +3,7 @@ import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { getPlanLimits, type PlanId } from '@/lib/plans'
 import { isSelectableChatModel } from '@/lib/models'
+import { enterpriseModelsEnabled } from '@/lib/chat/model-access'
 import { z } from 'zod'
 
 // GET /api/chatbots/[id] - Get a specific chatbot
@@ -17,18 +18,20 @@ export async function GET(
 
   const { id } = await params
 
-  const chatbot = await prisma.chatbot.findFirst({
+  const result = await prisma.chatbot.findFirst({
+    include: { tenant: { select: { plan: true } } },
     where: {
       id,
       tenantId: session.user.tenantId,
     },
   })
 
-  if (!chatbot) {
+  if (!result) {
     return NextResponse.json({ error: 'Chatbot not found' }, { status: 404 })
   }
 
-  return NextResponse.json({ chatbot })
+  const { tenant, ...chatbot } = result
+  return NextResponse.json({ chatbot, enterpriseEnabled: enterpriseModelsEnabled(chatbot.tenantId, tenant.plan) })
 }
 
 // PATCH /api/chatbots/[id] - Update a chatbot
@@ -74,6 +77,7 @@ export async function PATCH(
 
   // Verify ownership
   const existing = await prisma.chatbot.findFirst({
+    include: { tenant: { select: { plan: true } } },
     where: {
       id,
       tenantId: session.user.tenantId,
@@ -90,19 +94,17 @@ export async function PATCH(
 
     // Only models we offer can be newly assigned. Re-saving a bot's current model
     // is always allowed, so a bot on a no-longer-offered model can still save other settings.
-    if (data.model !== undefined && data.model !== existing.model && !isSelectableChatModel(data.model)) {
-      return NextResponse.json({ error: 'Unsupported model' }, { status: 400 })
+    if (data.model !== undefined && data.model !== existing.model) {
+      if (!isSelectableChatModel(data.model, true)) {
+        return NextResponse.json({ error: 'Unsupported model' }, { status: 400 })
+      }
+      if (!isSelectableChatModel(data.model, enterpriseModelsEnabled(existing.tenantId, existing.tenant.plan))) {
+        return NextResponse.json({ error: 'Model not enabled for this account' }, { status: 403 })
+      }
     }
 
-    // Voice is a Business-plan feature — never let a lower tier switch it on.
-    if (data.voiceEnabled) {
-      const tenant = await prisma.tenant.findUnique({
-        where: { id: session.user.tenantId },
-        select: { plan: true },
-      })
-      if (!getPlanLimits((tenant?.plan ?? 'free') as PlanId).voiceEnabled) {
-        return NextResponse.json({ error: 'Voice requires the Business plan' }, { status: 403 })
-      }
+    if (data.voiceEnabled && !getPlanLimits(existing.tenant.plan as PlanId).voiceEnabled) {
+      return NextResponse.json({ error: 'Voice requires the Business plan' }, { status: 403 })
     }
 
     console.log('[PATCH chatbot] saving suggestedPrompts:', JSON.stringify(data.suggestedPrompts))

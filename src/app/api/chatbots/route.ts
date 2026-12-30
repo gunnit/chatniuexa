@@ -4,6 +4,7 @@ import { prisma } from '@/lib/db'
 import { z } from 'zod'
 import { getPlanLimits, type PlanId } from '@/lib/plans'
 import { isSelectableChatModel } from '@/lib/models'
+import { enterpriseModelsEnabled } from '@/lib/chat/model-access'
 
 // GET /api/chatbots - List all chatbots for the tenant
 export async function GET() {
@@ -31,7 +32,7 @@ const createChatbotSchema = z.object({
   description: z.string().optional(),
   systemPrompt: z.string().optional(),
   temperature: z.number().min(0).max(2).optional(),
-  model: z.string().refine(isSelectableChatModel, { message: 'Unsupported model' }).optional(),
+  model: z.string().refine((id) => isSelectableChatModel(id, true), { message: 'Unsupported model' }).optional(),
   primaryColor: z.string().optional(),
   welcomeMessage: z.string().optional(),
 })
@@ -56,6 +57,9 @@ export async function POST(request: NextRequest) {
           where: { id: tenantId },
           select: { plan: true },
         })
+        if (data.model && !isSelectableChatModel(data.model, enterpriseModelsEnabled(tenantId, tenant?.plan))) {
+          return { ok: false as const, modelDenied: true as const }
+        }
         const planLimits = getPlanLimits((tenant?.plan || 'free') as PlanId)
         const chatbotCount = await tx.chatbot.count({ where: { tenantId } })
 
@@ -76,6 +80,9 @@ export async function POST(request: NextRequest) {
     )
 
     if (!result.ok) {
+      if ('modelDenied' in result) {
+        return NextResponse.json({ error: 'Model not enabled for this account' }, { status: 403 })
+      }
       return NextResponse.json(
         {
           error: 'Chatbot limit reached',

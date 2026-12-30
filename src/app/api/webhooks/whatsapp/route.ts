@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { generateChatResponse, prepareStreamingContext } from '@/lib/chat/rag'
 import { buildChatbotTools } from '@/lib/chat/tools'
+import { modelForChatbot } from '@/lib/chat/model-access'
 import { generateChatResponseWithTools } from '@/lib/chat/responses'
 import { chronologicalHistory, recentMessagesInclude } from '@/lib/chat/history'
 import { getLinkRewrite } from '@/lib/chat/member-links'
@@ -124,7 +125,7 @@ async function processWhatsAppMessage(msg: {
   // Find the chatbot config for this phone number
   const config = await prisma.whatsAppConfig.findFirst({
     where: { phoneNumberId: msg.phoneNumberId, isActive: true },
-    include: { chatbot: true },
+    include: { chatbot: { include: { tenant: { select: { plan: true } } } } },
   })
 
   if (!config) {
@@ -146,13 +147,14 @@ async function processWhatsAppMessage(msg: {
     return
   }
 
+  const model = modelForChatbot(chatbot)
   // Check usage limits
   const usageCheck = await logUsage({
     tenantId: chatbot.tenantId,
     chatbotId: chatbot.id,
     type: 'chat',
     tokens: 500,
-    model: chatbot.model,
+    model,
   })
 
   if (!usageCheck.allowed) {
@@ -207,7 +209,7 @@ async function processWhatsAppMessage(msg: {
     const { context, streamingContext } = await prepareStreamingContext(chatbot.tenantId, msg.text, {})
     const result = await generateChatResponseWithTools(context, msg.text, history, {
       systemPrompt: chatbot.systemPrompt || undefined,
-      model: chatbot.model,
+      model,
       temperature: chatbot.temperature,
       tools,
       rewriteLink,
@@ -221,7 +223,7 @@ async function processWhatsAppMessage(msg: {
   } else {
     response = await generateChatResponse(chatbot.tenantId, msg.text, history, {
       systemPrompt: chatbot.systemPrompt || undefined,
-      model: chatbot.model,
+      model,
       temperature: chatbot.temperature,
       rewriteLink,
     })

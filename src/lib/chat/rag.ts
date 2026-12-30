@@ -1,17 +1,13 @@
 import { prisma } from '@/lib/db'
 import { logger } from '@/lib/logger'
 import { getOpenAI, EMBEDDING_MODEL } from '@/lib/openai'
-import { DEFAULT_CHAT_MODEL, chatCompletionsReasoning, temperatureParam } from '@/lib/models'
+import { DEFAULT_CHAT_MODEL, chatOutputBudget, chatCompletionsReasoning, temperatureParam } from '@/lib/models'
 import type { TokenUsage } from '@/lib/usage'
 import { getDirectoryChunks, searchChunksByKeywords, searchSimilarChunks } from '@/lib/documents/processor'
 import { createLinkRewrite, createMarkdownLinkStream, rewriteMarkdownLinks, type LinkRewrite } from '@/lib/chat/links'
 import { failureNotice, truncationNotice } from '@/lib/chat/notices'
 
-/**
- * Output budget per answer. Full sector listings run to ~1,500 tokens; the
- * headroom keeps them from being cut off, and a cut-off answer gets a notice.
- */
-export const CHAT_MAX_COMPLETION_TOKENS = 4096
+export { CHAT_MAX_COMPLETION_TOKENS } from '@/lib/models'
 
 /** finish_reason values that mean the model stopped before finishing the answer. */
 const CUT_OFF_FINISH_REASONS = new Set(['length', 'content_filter'])
@@ -283,7 +279,7 @@ export async function generateChatResponse(
   const completion = await openai.chat.completions.create({
     model,
     messages,
-    max_completion_tokens: CHAT_MAX_COMPLETION_TOKENS,
+    max_completion_tokens: chatOutputBudget(model),
     ...chatCompletionsReasoning(model),
     ...temperatureParam(model, temperature),
   })
@@ -713,7 +709,7 @@ export async function generateStreamingChatResponse(
     messages,
     stream: true,
     stream_options: { include_usage: true },
-    max_completion_tokens: CHAT_MAX_COMPLETION_TOKENS,
+    max_completion_tokens: chatOutputBudget(model),
     ...chatCompletionsReasoning(model),
     ...temperatureParam(model, temperature),
   })

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { generateChatResponse, prepareStreamingContext } from '@/lib/chat/rag'
 import { buildChatbotTools } from '@/lib/chat/tools'
+import { modelForChatbot } from '@/lib/chat/model-access'
 import { generateChatResponseWithTools } from '@/lib/chat/responses'
 import { chronologicalHistory, recentMessagesInclude } from '@/lib/chat/history'
 import { getLinkRewrite } from '@/lib/chat/member-links'
@@ -46,6 +47,7 @@ export async function POST(request: NextRequest) {
     // Get chatbot (no auth required - this is the public API)
     const chatbot = await prisma.chatbot.findUnique({
       where: { id: chatbotId },
+      include: { tenant: { select: { plan: true } } },
     })
 
     if (!chatbot) {
@@ -64,13 +66,14 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const model = modelForChatbot(chatbot)
     // Check usage limits (estimate ~500 tokens per message)
     const usageCheck = await logUsage({
       tenantId: chatbot.tenantId,
       chatbotId: chatbot.id,
       type: 'chat',
       tokens: 500, // Estimated, will be updated after actual response
-      model: chatbot.model,
+      model,
     })
 
     if (!usageCheck.allowed) {
@@ -125,7 +128,7 @@ export async function POST(request: NextRequest) {
       const { context, streamingContext } = await prepareStreamingContext(chatbot.tenantId, message, {})
       const result = await generateChatResponseWithTools(context, message, history, {
         systemPrompt: chatbot.systemPrompt || undefined,
-        model: chatbot.model,
+        model,
         temperature: chatbot.temperature,
         tools,
         rewriteLink,
@@ -140,7 +143,7 @@ export async function POST(request: NextRequest) {
     } else {
       response = await generateChatResponse(chatbot.tenantId, message, history, {
         systemPrompt: chatbot.systemPrompt || undefined,
-        model: chatbot.model,
+        model,
         temperature: chatbot.temperature,
         rewriteLink,
       })

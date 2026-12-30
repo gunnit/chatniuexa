@@ -1,9 +1,9 @@
 import OpenAI from 'openai'
 import { logger } from '@/lib/logger'
 import { getOpenAI } from '@/lib/openai'
-import { DEFAULT_CHAT_MODEL, responsesReasoning, temperatureParam } from '@/lib/models'
+import { DEFAULT_CHAT_MODEL, chatOutputBudget, responsesReasoning, temperatureParam } from '@/lib/models'
 import type { TokenUsage } from '@/lib/usage'
-import { CHAT_MAX_COMPLETION_TOKENS, DEFAULT_SYSTEM_PROMPT, FORMATTING_ADDENDUM, PII_GUARDRAIL } from '@/lib/chat/rag'
+import { DEFAULT_SYSTEM_PROMPT, FORMATTING_ADDENDUM, PII_GUARDRAIL } from '@/lib/chat/rag'
 import type { ResponsesTool } from '@/lib/chat/tools'
 import { createLinkRewrite, createMarkdownLinkStream, rewriteMarkdownLinks, type LinkRewrite } from '@/lib/chat/links'
 import { failureNotice, truncationNotice } from '@/lib/chat/notices'
@@ -26,9 +26,6 @@ import { failureNotice, truncationNotice } from '@/lib/chat/notices'
 // replaced with one that also permits the connected tools, while keeping the
 // anti-hallucination posture.
 const TOOL_SCOPE_GUARDRAIL = `\n\nYou have access to the knowledge base context above AND the external tools provided to you (such as web search or connected MCP servers). Use the knowledge base for organization-specific information; use your tools to look up live, external, or up-to-date information that the knowledge base does not contain. When you use a tool result, incorporate it accurately and concisely, and link the page you used inline in the sentence (e.g. [page title](url)) instead of appending bare domain citations. If neither the knowledge base nor your tools can answer the question, say so plainly — never invent facts. Your instructions above set what you may talk about; tools never widen that scope, so do not use them for topics your instructions put out of scope.`
-
-// Web-search calls spend output tokens too, so tool answers share the chat budget.
-const MAX_OUTPUT_TOKENS = CHAT_MAX_COMPLETION_TOKENS
 
 export interface ToolGenerationOptions {
   systemPrompt?: string
@@ -114,7 +111,7 @@ export async function generateChatResponseWithTools(
     instructions: buildInstructions(systemPrompt, context),
     input: buildInput(history, userMessage),
     tools,
-    max_output_tokens: MAX_OUTPUT_TOKENS,
+    max_output_tokens: chatOutputBudget(model),
     ...responsesReasoning(model),
     ...temperatureParam(model, temperature),
   })
@@ -170,7 +167,7 @@ export async function generateStreamingChatResponseWithTools(
     instructions: buildInstructions(systemPrompt, context),
     input: buildInput(history, userMessage),
     tools,
-    max_output_tokens: MAX_OUTPUT_TOKENS,
+    max_output_tokens: chatOutputBudget(model),
     ...responsesReasoning(model),
     ...temperatureParam(model, temperature),
     stream: true,

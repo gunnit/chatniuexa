@@ -1,59 +1,68 @@
-// OpenAI chat models — the single source of truth for the dashboard model
-// picker, per-request parameters, and usage cost estimates. Pure data (no
-// server imports) so client components can use it too.
-//
-// Pricing and parameter support verified against developers.openai.com on
-// 2026-09-29. When adding a model, add it here only.
-
+// Shared by the dashboard, request builders, API validation and usage estimates.
+// Standard text rates in USD per million tokens up to 272K input tokens.
+// Verified against developers.openai.com/api/docs/models on 2026-12-30.
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high'
 
 export interface ChatModelInfo {
   id: string
   label: string
-  /** USD per 1M tokens, Standard tier, prompts up to 272K tokens. */
   inputPer1M: number
   outputPer1M: number
-  /**
-   * Sent explicitly on every request. GPT-6 Sol/Luna default to `medium`
-   * reasoning, which adds latency before the first token and spends
-   * max_completion_tokens on reasoning; `none` keeps the behaviour of the
-   * GPT-5.4 generation, whose default was `none`. Omitted = keep the model's
-   * own default (what we have always sent to the previous generation).
-   */
+  /** Omit only for older models that default to no reasoning. */
   reasoningEffort?: ReasoningEffort
-  /**
-   * Whether requests may carry the bot's `temperature`. GPT-5.2, GPT-5.4 and
-   * GPT-6 accept it only while the effective reasoning effort is `none` (the
-   * `reasoningEffort` above, or the model's own default when that is omitted)
-   * and reject it with a 400 at any other effort; GPT-6 Astra has no `none`, so
-   * never. Required so that every model added gets a deliberate answer.
-   */
   supportsTemperature: boolean
-  /** Superseded but still served by OpenAI — shown under "Previous generation". */
+  /** Existing bots retain their settings. Previous models cannot be newly assigned. */
   previous?: boolean
+  /** Separate administrator opt-in is required in addition to the Business plan. */
+  enterpriseOnly?: boolean
+  shutdownAt?: number
+  /** Translation key for the model picker. */
+  description?: 'modelLuna' | 'modelTerra' | 'modelSol' | 'modelAstra'
 }
 
 export const CHAT_MODELS: readonly ChatModelInfo[] = [
   {
     id: 'gpt-6-luna',
-    label: 'GPT-6 Luna (Recommended — Fast & Affordable)',
+    label: 'GPT-6 Luna',
+    description: 'modelLuna',
     inputPer1M: 0.1,
     outputPer1M: 0.5,
     reasoningEffort: 'none',
     supportsTemperature: true,
   },
   {
-    id: 'gpt-6-sol',
-    label: 'GPT-6 Sol (Smartest — Higher Cost)',
-    inputPer1M: 2.0,
-    outputPer1M: 10.0,
+    id: 'gpt-6.1-terra',
+    label: 'GPT-6.1 Terra',
+    description: 'modelTerra',
+    inputPer1M: 1,
+    outputPer1M: 5,
     reasoningEffort: 'none',
     supportsTemperature: true,
   },
-  // All four default to reasoning effort `none`, so they accept temperature.
+  {
+    id: 'gpt-6.2-sol',
+    label: 'GPT-6.2 Sol',
+    description: 'modelSol',
+    inputPer1M: 2,
+    outputPer1M: 10,
+    reasoningEffort: 'low',
+    supportsTemperature: false,
+  },
+  {
+    id: 'gpt-6.3-astra',
+    label: 'GPT-6.3 Astra',
+    description: 'modelAstra',
+    inputPer1M: 8,
+    outputPer1M: 40,
+    reasoningEffort: 'low',
+    supportsTemperature: false,
+    enterpriseOnly: true,
+  },
+  // Keep the original Sol's parameters distinct from GPT-6.2 Sol.
+  { id: 'gpt-6-sol', label: 'GPT-6 Sol', inputPer1M: 2, outputPer1M: 10, reasoningEffort: 'none', supportsTemperature: true, previous: true },
   { id: 'gpt-5.4', label: 'GPT-5.4', inputPer1M: 2.5, outputPer1M: 15.0, supportsTemperature: true, previous: true },
   { id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini', inputPer1M: 0.75, outputPer1M: 4.5, supportsTemperature: true, previous: true },
-  { id: 'gpt-5.4-nano', label: 'GPT-5.4 Nano', inputPer1M: 0.2, outputPer1M: 1.25, supportsTemperature: true, previous: true },
+  { id: 'gpt-5.4-nano', label: 'GPT-5.4 Nano', inputPer1M: 0.2, outputPer1M: 1.25, supportsTemperature: true, previous: true, shutdownAt: Date.UTC(2027, 3, 1) },
   { id: 'gpt-5.2', label: 'GPT-5.2', inputPer1M: 1.75, outputPer1M: 14.0, supportsTemperature: true, previous: true },
 ]
 
@@ -63,9 +72,25 @@ export function getChatModel(id: string): ChatModelInfo | undefined {
   return CHAT_MODELS.find((m) => m.id === id)
 }
 
-/** Whether a model id may be assigned to a chatbot. */
-export function isSelectableChatModel(id: string): boolean {
-  return getChatModel(id) !== undefined
+/** The dashboard and both write APIs must agree on new assignments. */
+export function isSelectableChatModel(id: string, enterpriseEnabled = false): boolean {
+  const info = getChatModel(id)
+  return !!info && !info.previous && (!info.enterpriseOnly || enterpriseEnabled)
+}
+
+/** Resolve once per request, before reserving usage. Never rewrite a saved setting. */
+export function effectiveChatModel(id: string, enterpriseEnabled: boolean, now = Date.now()): string {
+  const info = getChatModel(id)
+  if (info?.enterpriseOnly && !enterpriseEnabled) return DEFAULT_CHAT_MODEL
+  if (info?.shutdownAt !== undefined && now >= info.shutdownAt) return DEFAULT_CHAT_MODEL
+  return id
+}
+
+// Reasoning tokens share the answer budget. Leave room for a full visible answer.
+export const CHAT_MAX_COMPLETION_TOKENS = 4096
+export function chatOutputBudget(model: string): number {
+  const effort = getChatModel(model)?.reasoningEffort
+  return effort && effort !== 'none' ? 8192 : CHAT_MAX_COMPLETION_TOKENS
 }
 
 /** Reasoning params for `chat.completions.create` — spread into the request body. */
