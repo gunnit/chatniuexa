@@ -188,6 +188,9 @@ Return ONLY compact JSON: {"Company Name": ["PRIMARY","OTHER",...], ...} using t
         if (valid.length) out.set(name, valid)
       }
     } catch (e) {
+      // An unsuccessful batch must stay eligible for the next incremental run.
+      // Otherwise the default sector would be persisted as a curated one.
+      if (e && typeof e === 'object' && 'status' in e && e.status === 429) throw e
       console.error(`  new-member classify batch @${i} failed:`, e instanceof Error ? e.message : e)
     }
   }
@@ -397,7 +400,7 @@ async function refreshEvents(flags: Flags): Promise<void> {
         continue
       }
       if (flags.dryRun) { console.log(`  [dry-run] ${url} → ${ds.id}: ${crawled.content.length} chars, not written`); continue }
-      await processUrl({ dataSourceId: ds.id, url, content: crawled.content, title: crawled.title })
+      await processUrl({ dataSourceId: ds.id, url, content: crawled.content, title: crawled.title, stageBeforeWrite: true })
       console.log(`  OK — ${url} → data source ${ds.id} (${crawled.content.length} chars)`)
     } catch (e) {
       console.error(`  ! ${url}: ${e instanceof Error ? e.message : e}`)

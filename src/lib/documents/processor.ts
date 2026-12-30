@@ -16,6 +16,20 @@ interface ProcessUrlInput {
   url: string
   content: string
   title?: string
+  /** Scheduled refreshes must keep serving the existing page if the provider is down. */
+  stageBeforeWrite?: boolean
+}
+
+async function prepareReplacement(content: string) {
+  const chunks = chunkText(content)
+  if (chunks.length === 0) throw new Error('Empty replacement document')
+  const embeddings = await generateEmbeddings(chunks.map((chunk) => chunk.content))
+  if (embeddings.length !== chunks.length || embeddings.some((v) =>
+    v.length !== EMBEDDING_DIMENSIONS || !v.every(Number.isFinite)
+  )) {
+    throw new Error('Invalid or incomplete replacement embeddings')
+  }
+  return { chunks, embeddings }
 }
 
 /**
@@ -111,7 +125,10 @@ export async function processUrl({
   url,
   content,
   title,
+  stageBeforeWrite = false,
 }: ProcessUrlInput): Promise<void> {
+  const staged = stageBeforeWrite ? await prepareReplacement(content) : null
+
   // Clear any partial output from a prior failed run.
   await prisma.document.deleteMany({ where: { dataSourceId } })
 
@@ -133,11 +150,10 @@ export async function processUrl({
     })
 
     // Chunk the content
-    const chunks = chunkText(content)
+    const chunks = staged?.chunks ?? chunkText(content)
 
     if (chunks.length > 0) {
-      // Generate embeddings for all chunks
-      const embeddings = await generateEmbeddings(chunks.map((c) => c.content))
+      const embeddings = staged?.embeddings ?? await generateEmbeddings(chunks.map((c) => c.content))
 
       // Store chunks with embeddings
       for (let i = 0; i < chunks.length; i++) {
@@ -183,7 +199,7 @@ export async function processUrl({
 }
 
 /**
- * Re-process a document with updated content: delete old chunks, re-chunk, re-embed
+ * Prepare the new index before taking the previous document out of search.
  */
 export async function reprocessDocumentContent(
   documentId: string,
@@ -199,6 +215,8 @@ export async function reprocessDocumentContent(
   }
 
   const dataSourceId = document.dataSourceId
+  // No status changes or deletes until every embedding batch has succeeded.
+  const { chunks, embeddings } = await prepareReplacement(newContent)
 
   try {
     // Mark as processing
@@ -218,34 +236,26 @@ export async function reprocessDocumentContent(
       where: { documentId },
     })
 
-    // Re-chunk the new content
-    const chunks = chunkText(newContent)
-    let chunkCount = 0
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i]
+      const embedding = embeddings[i]
 
-    if (chunks.length > 0) {
-      const embeddings = await generateEmbeddings(chunks.map((c) => c.content))
+      const chunkRecord = await prisma.chunk.create({
+        data: {
+          documentId,
+          content: chunk.content,
+          chunkIndex: chunk.index,
+          tokens: chunk.tokens,
+        },
+      })
 
-      for (let i = 0; i < chunks.length; i++) {
-        const chunk = chunks[i]
-        const embedding = embeddings[i]
-
-        const chunkRecord = await prisma.chunk.create({
-          data: {
-            documentId,
-            content: chunk.content,
-            chunkIndex: chunk.index,
-            tokens: chunk.tokens,
-          },
-        })
-
-        await prisma.$executeRawUnsafe(
-          `UPDATE chunks SET embedding = $1::vector WHERE id = $2`,
-          `[${embedding.join(',')}]`,
-          chunkRecord.id
-        )
-      }
-      chunkCount = chunks.length
+      await prisma.$executeRawUnsafe(
+        `UPDATE chunks SET embedding = $1::vector WHERE id = $2`,
+        `[${embedding.join(',')}]`,
+        chunkRecord.id
+      )
     }
+    const chunkCount = chunks.length
 
     // Mark as complete
     await prisma.dataSource.update({

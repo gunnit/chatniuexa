@@ -17,6 +17,7 @@ interface Message {
   content: string
   sources?: Source[]
   isStreaming?: boolean
+  unavailable?: boolean
   messageId?: string
   reaction?: 'up' | 'down'
   /** Follow-up questions offered under this answer (the latest answer only is shown). */
@@ -268,7 +269,7 @@ export default function PublicChatClient({ chatbot }: { chatbot: ChatbotConfig }
           const content = problem?.code === 'CHAT_UNAVAILABLE' && typeof problem.error === 'string'
             ? problem.error
             : 'Chat is temporarily unavailable. Please try again later.'
-          setMessages((prev) => [...prev, { id: assistantMsgId, role: 'assistant', content }])
+          setMessages((prev) => [...prev, { id: assistantMsgId, role: 'assistant', content, unavailable: true }])
           return
         }
 
@@ -371,6 +372,7 @@ export default function PublicChatClient({ chatbot }: { chatbot: ChatbotConfig }
             {
               id: `error-${Date.now()}`,
               role: 'assistant',
+              unavailable: true,
               content: `Something went wrong. ${err instanceof Error ? err.message : 'Please try again.'}`,
             },
           ]
@@ -551,33 +553,35 @@ export default function PublicChatClient({ chatbot }: { chatbot: ChatbotConfig }
               </div>
             )}
           </div>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              marginLeft: 6,
-              padding: '3px 10px',
-              background: `${accent}14`,
-              borderRadius: 999,
-              fontSize: 10.5,
-              color: accent,
-              fontWeight: 700,
-              letterSpacing: 0.4,
-              flexShrink: 0,
-            }}
-          >
-            <span
+          {lastMessage?.role === 'assistant' && !!lastMessage.messageId && !lastMessage.unavailable && (
+            <div
               style={{
-                width: 6,
-                height: 6,
-                borderRadius: 3,
-                background: accent,
-                animation: 'v2pulse 2s infinite ease-in-out',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                marginLeft: 6,
+                padding: '3px 10px',
+                background: `${accent}14`,
+                borderRadius: 999,
+                fontSize: 10.5,
+                color: accent,
+                fontWeight: 700,
+                letterSpacing: 0.4,
+                flexShrink: 0,
               }}
-            />
-            ONLINE
-          </div>
+            >
+              <span
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: 3,
+                  background: accent,
+                  animation: 'v2pulse 2s infinite ease-in-out',
+                }}
+              />
+              ONLINE
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
@@ -786,7 +790,7 @@ export default function PublicChatClient({ chatbot }: { chatbot: ChatbotConfig }
                   initials={initials}
                   source={chatbot.showSources && m.sources && m.sources.length > 0 ? m.sources[0].documentTitle : undefined}
                   extraSources={chatbot.showSources && m.sources && m.sources.length > 1 ? m.sources.length - 1 : 0}
-                  showActions={i === messages.length - 1 && !m.isStreaming && !loading && m.id !== 'welcome'}
+                  showActions={i === messages.length - 1 && !m.unavailable && !m.isStreaming && !loading && m.id !== 'welcome'}
                   onReact={(r) => handleReaction(m.id, m.messageId, r)}
                   reaction={m.reaction}
                   copied={copiedId === m.id}
