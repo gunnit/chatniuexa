@@ -6,7 +6,9 @@ import PublicChatClient from './PublicChatClient'
 
 const inter = Inter({
   subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+  // Use one variable font for all weights. Separate Google Fonts URLs with
+  // query parameters break Turbopack's font resolver on clean builds.
+  weight: 'variable',
   display: 'swap',
   variable: '--font-inter',
 })
