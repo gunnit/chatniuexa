@@ -9,8 +9,8 @@
  *      (The structured Email/Phone/Sector fields are member-gated and unreadable
  *      anonymously, so we deliberately rely on the free-text About section.)
  *   3. Rebuild the directory document IN PLACE: each existing member line keeps its
- *      curated `[Sector: ...]`/`[Also relevant to: ...]` tags and only its trailing
- *      description is replaced with the fresh About text. Sector tags are NEVER
+ *      curated `[Sector: ...]`/`[Also relevant to: ...]` tags. The name follows the listing, and
+ *      the description is refreshed from the public About text. Sector tags are NEVER
  *      re-derived from the (gated) site — they are preserved from the existing
  *      directory. Genuinely new members are LLM-classified once and inserted into
  *      their sector block; departed members are dropped. The member counts in the
@@ -30,8 +30,8 @@
  *
  * Crawl scope:
  *   - DEFAULT (incremental): the listing crawl (1 request) reveals the current
- *     member set; we then crawl ONLY members whose ID isn't already in the
- *     directory, and drop members that left the listing. Typically 0–3 crawls/week.
+ *     member set. Fetch profiles for new and renamed members, retry pending
+ *     profiles, and drop members that left the listing. Typically 0–3 crawls/week.
  *   - --full: crawl every member detail page. Use for the initial backfill and as
  *     a periodic (e.g. monthly) refresh that also re-captures edits made to
  *     EXISTING members' About text — which incremental can't detect (the site
@@ -44,6 +44,7 @@
  * Defaults: shareToken=lOLj8UA, directory file=italchamber_directory_v3.txt
  */
 import fs from 'node:fs'
+import { needsProfile, syncMember, usableMemberProfile } from '../src/lib/documents/iccs-member'
 import { prisma } from '../src/lib/db'
 import { crawlUrl } from '../src/lib/documents/crawler'
 import { processUrl, reprocessDocumentContent } from '../src/lib/documents/processor'
@@ -243,7 +244,7 @@ async function refreshMembers(flags: Flags): Promise<string> {
     .filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)))
   console.log(`  found ${members.length} corporate members`)
   if (members.length < 50) throw new Error(`Listing returned only ${members.length} members — aborting (page format likely changed).`)
-  const listingIds = new Set(members.map((m) => m.id))
+  const listedNames = new Map(members.map((m) => [m.id, m.name]))
 
   // 2. Load the base directory text (live DB doc / local file in dry-run) FIRST,
   //    so we know which member IDs we already have before deciding what to crawl.
@@ -265,20 +266,20 @@ async function refreshMembers(flags: Flags): Promise<string> {
     console.log(`  bot "${chatbot.name}" directory document ${docId} (${baseText.length} chars)`)
   }
   const lines = baseText.split('\n')
-  const existingIds = new Set<string>()
+  const existing = new Map<string, { name: string; about: string }>()
   for (const l of lines) {
     const m = l.match(MEMBER_RE)
     const idm = m && m[4].match(ID_RE)
-    if (idm) existingIds.add(idm[1])
+    if (m && idm) existing.set(idm[1], { name: m[3].trim(), about: m[5] })
   }
 
   // 3. Decide which detail pages to crawl:
-  //    - incremental (default): only members whose ID we don't already have.
+  //    - incremental (default): new, renamed and pending profiles only.
   //    - --full: every member (one-time backfill, or periodic drift refresh that
   //      also re-captures edits to EXISTING members' About text).
-  const targets = flags.full ? members : members.filter((m) => !existingIds.has(m.id))
-  const departed = [...existingIds].filter((id) => !listingIds.has(id))
-  console.log(`  mode: ${flags.full ? 'FULL (all members)' : 'INCREMENTAL (new members only)'} — crawling ${targets.length} detail page(s); ${departed.length} departed`)
+  const targets = flags.full ? members : members.filter((m) => needsProfile(existing.get(m.id), m.name))
+  const departed = [...existing.keys()].filter((id) => !listedNames.has(id))
+  console.log(`  mode: ${flags.full ? 'FULL (all members)' : 'INCREMENTAL (new, renamed or pending)'} — crawling ${targets.length} detail page(s); ${departed.length} departed`)
 
   const aboutById = new Map<string, CrawledMember>()
   if (targets.length) {
@@ -287,6 +288,7 @@ async function refreshMembers(flags: Flags): Promise<string> {
     const crawled = await pool(targets, CRAWL_CONCURRENCY, async (m): Promise<CrawledMember | null> => {
       try {
         const page = await crawlWithRetry(`${MEMBER_BASE}/${m.id}`)
+        if (!usableMemberProfile(page.content)) return null
         const about = extractAbout(page.content)
         done++
         if (/\+?\d[\d ()-]{6,}|@|http/i.test(about)) withContact++
@@ -301,24 +303,29 @@ async function refreshMembers(flags: Flags): Promise<string> {
     console.log(`\n  extracted About for ${aboutById.size}/${targets.length} crawled (${withContact} contain contact data)`)
   }
 
-  // 4. Update descriptions of EXISTING lines we re-crawled (only happens in --full,
-  //    since incremental never crawls existing IDs). Tags are always preserved.
-  let updated = 0, removed = 0
+  // 4. Sync current display names by ID, preserving both sets of sector tags.
+  let updated = 0, removed = 0, renamed = 0, pending = 0
   const kept: string[] = []
   for (const line of lines) {
     const m = line.match(MEMBER_RE)
     if (!m) { kept.push(line); continue }
     const [, primary, alsoTag = '', name, url] = m
     const id = url.match(ID_RE)?.[1]
-    if (id && !listingIds.has(id)) { removed++; continue } // drop departed members
-    const fresh = id ? aboutById.get(id) : undefined
-    if (fresh?.about) { kept.push(buildMemberLine(primary.trim(), alsoTag, name, url, fresh.about)); updated++ }
-    else kept.push(line)
+    if (!id) { kept.push(line); continue }
+    const listedName = listedNames.get(id)
+    if (listedName === undefined) { removed++; continue }
+    const fresh = aboutById.get(id)
+    const current = syncMember({ name: name.trim(), about: m[5] }, listedName, fresh?.about)
+    if (needsProfile(current, listedName)) pending++
+    if (current.name !== name.trim()) renamed++
+    if (fresh?.about) updated++
+    if (!fresh && current.name === name.trim()) kept.push(line)
+    else kept.push(buildMemberLine(primary.trim(), alsoTag, current.name, url, current.about))
   }
   const work = kept
 
   // 5. Insert genuinely new members (LLM-classify their sector once).
-  const newMembers = targets.filter((m) => !existingIds.has(m.id) && aboutById.get(m.id)?.about)
+  const newMembers = targets.filter((m) => !existing.has(m.id) && aboutById.get(m.id)?.about)
     .map((m) => aboutById.get(m.id)!)
   let inserted = 0
   if (newMembers.length) {
@@ -342,6 +349,8 @@ async function refreshMembers(flags: Flags): Promise<string> {
   const newText = counted.lines.join('\n')
   console.log(`\n  Directory summary:`)
   console.log(`    member companies        : ${counted.total}`)
+  console.log(`    member names updated  : ${renamed}`)
+  console.log(`    profiles pending      : ${pending}`)
   console.log(`    descriptions refreshed : ${updated}`)
   console.log(`    new members inserted   : ${inserted}`)
   console.log(`    departed members removed: ${removed}`)

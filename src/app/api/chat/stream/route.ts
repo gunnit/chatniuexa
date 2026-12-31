@@ -127,6 +127,7 @@ export async function POST(request: NextRequest) {
           model,
           temperature: chatbot.temperature,
           tools,
+          chatbotId: chatbot.id,
           iccsSectorList: streamingContext.iccsSectorList,
           onUsage,
           rewriteLink,
