@@ -129,12 +129,13 @@ export async function POST(request: NextRequest) {
     if (tools.length > 0) {
       // Reuse the RAG retrieval to ground the bot, then let the model also reach
       // its tools (web search / MCP).
-      const { context, streamingContext } = await prepareStreamingContext(chatbot.tenantId, message, {})
+      const { context, streamingContext } = await prepareStreamingContext(chatbot.tenantId, message, { chatbotId: chatbot.id })
       const result = await generateChatResponseWithTools(context, message, history, {
         systemPrompt: chatbot.systemPrompt || undefined,
         model,
         temperature: chatbot.temperature,
         tools,
+        iccsSectorList: streamingContext.iccsSectorList,
         rewriteLink,
       })
       response = {

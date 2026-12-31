@@ -1,7 +1,5 @@
 import { looksItalian } from './notices'
-
-// Only this public bot should ever send visitors to the Singapore Chamber.
-const ICCS_BOT_ID = 'cmn93l00d00d713vkdcnkymzn'
+import { ICCS_BOT_ID } from './iccs'
 
 /** Provider rejections happen before a stream opens. The two endpoints share
  * the same provider, so retrying the other endpoint cannot fix the rejection.

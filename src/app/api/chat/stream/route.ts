@@ -75,7 +75,7 @@ export async function POST(request: NextRequest) {
     const usagePromise = logUsage({ tenantId: chatbot.tenantId, chatbotId: chatbot.id, type: 'chat', tokens: 500, model })
     pending = { chatbotId, message, headers: corsHeaders, usage: usagePromise }
     const ragPromise = embeddingPromise.then((embedding) =>
-      prepareStreamingContextWithEmbedding(chatbot.tenantId, embedding, { userMessage: message }),
+      prepareStreamingContextWithEmbedding(chatbot.tenantId, embedding, { userMessage: message, chatbotId: chatbot.id }),
     )
     // Build the bot's tool set (web search / MCP) in parallel; [] for non-tool bots.
     const toolsPromise = buildChatbotTools(chatbot)
@@ -127,6 +127,7 @@ export async function POST(request: NextRequest) {
           model,
           temperature: chatbot.temperature,
           tools,
+          iccsSectorList: streamingContext.iccsSectorList,
           onUsage,
           rewriteLink,
         })

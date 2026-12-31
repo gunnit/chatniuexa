@@ -33,6 +33,8 @@ export interface ToolGenerationOptions {
   /** The bot's temperature; not sent to models that don't accept it. */
   temperature?: number
   tools: ResponsesTool[]
+  /** Set by retrieval only for confirmed Ask ICCS sector rosters. */
+  iccsSectorList?: boolean
   /** Link clean-up for the answer (default: strip tracking parameters only). */
   rewriteLink?: LinkRewrite
 }
@@ -67,6 +69,13 @@ function outputText(response: OpenAI.Responses.Response): string {
     }
   }
   return text
+}
+
+// The Responses API charges tool calls against the same output budget as
+// the visible list. Preserve the normal cap for every other request.
+function toolAnswerBudget(model: string, options: ToolGenerationOptions): number {
+  const usual = chatOutputBudget(model)
+  return options.iccsSectorList ? Math.max(usual, 8192) : usual
 }
 
 function buildInstructions(systemPrompt: string, context: string): string {
@@ -111,7 +120,7 @@ export async function generateChatResponseWithTools(
     instructions: buildInstructions(systemPrompt, context),
     input: buildInput(history, userMessage),
     tools,
-    max_output_tokens: chatOutputBudget(model),
+    max_output_tokens: toolAnswerBudget(model, options),
     ...responsesReasoning(model),
     ...temperatureParam(model, temperature),
   })
@@ -167,7 +176,7 @@ export async function generateStreamingChatResponseWithTools(
     instructions: buildInstructions(systemPrompt, context),
     input: buildInput(history, userMessage),
     tools,
-    max_output_tokens: chatOutputBudget(model),
+    max_output_tokens: toolAnswerBudget(model, options),
     ...responsesReasoning(model),
     ...temperatureParam(model, temperature),
     stream: true,

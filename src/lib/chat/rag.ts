@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db'
+import { ICCS_BOT_ID, iccsSectorInstructions } from './iccs'
 import { logger } from '@/lib/logger'
 import { getOpenAI, EMBEDDING_MODEL } from '@/lib/openai'
 import { DEFAULT_CHAT_MODEL, chatOutputBudget, chatCompletionsReasoning, temperatureParam } from '@/lib/models'
@@ -31,6 +32,7 @@ interface ChatResponse {
 }
 
 interface StreamingChatContext {
+  iccsSectorList?: boolean
   sources: Source[]
   confidence: 'high' | 'medium' | 'low'
   confidenceScore: number
@@ -244,7 +246,7 @@ export async function generateChatResponse(
   // For directory/category queries, append an explicit must-list roster so no
   // member (incl. cross-sector ones) can be dropped from the answer.
   const rosterDirective = buildDirectoryRosterDirective(relevantChunks, userMessage)
-  if (rosterDirective) context += `\n\n${rosterDirective}`
+  if (rosterDirective) context += `\n\n${rosterDirective.text}`
 
   // Append formatting instructions if custom prompt doesn't already mention markdown/bold
   const promptWithFormatting = systemPrompt === DEFAULT_SYSTEM_PROMPT || /\*\*bold\*\*|markdown/i.test(systemPrompt)
@@ -449,10 +451,11 @@ function buildNameRosterDirective(text: string, msgLower: string): string | null
  * so non-directory tenants/queries are unaffected. Driven entirely by the
  * directory's own content, so it stays generic across tenants.
  */
-function buildDirectoryRosterDirective(
-  chunks: Awaited<ReturnType<typeof searchSimilarChunks>>,
+export function buildDirectoryRosterDirective(
+  chunks: ReadonlyArray<{ content: string }>,
   userMessage: string | undefined,
-): string | null {
+  chatbotId?: string,
+): { text: string; iccsSectorList?: boolean } | null {
   // Only meaningful when the FULL directory was injected (directory queries);
   // otherwise a roster built from partial chunks would be incomplete.
   if (!userMessage || !isDirectoryQuery(userMessage)) return null
@@ -486,7 +489,10 @@ function buildDirectoryRosterDirective(
   }
   // No sector matched → the query likely names a member ("Ferrari", "Belluzzo").
   // List every member whose name matches so multi-match names never drop one.
-  if (targets.size === 0) return buildNameRosterDirective(text, msg)
+  if (targets.size === 0) {
+    const names = buildNameRosterDirective(text, msg)
+    return names ? { text: names } : null
+  }
 
   // Collect every member tagged with a target sector (primary OR also-relevant).
   const rosters = new Map<string, Set<string>>()
@@ -500,6 +506,10 @@ function buildDirectoryRosterDirective(
     for (const t of targets) if (memberSectors.has(t)) rosters.get(t)!.add(name)
   }
 
+  if (chatbotId === ICCS_BOT_ID && [...rosters.values()].some(names => names.size > 0)) {
+    return { text: iccsSectorInstructions(rosters), iccsSectorList: true }
+  }
+
   const parts: string[] = []
   for (const [sector, names] of rosters) {
     if (names.size === 0) continue
@@ -507,11 +517,11 @@ function buildDirectoryRosterDirective(
   }
   if (parts.length === 0) return null
 
-  return (
-    '### MANDATORY DIRECTORY COMPLETENESS\n' +
-    'The question maps to the sector(s) below. Your answer MUST include EVERY member company listed here, each with its markdown link and one-line description taken from the directory above. Do NOT omit, skip, filter, summarise, or recategorise ANY of them — even if a company\'s primary sector is different, if it appears below it is part of this category for the user.\n' +
-    parts.join('\n')
-  )
+  return {
+    text: '### MANDATORY DIRECTORY COMPLETENESS\n' +
+      'The question maps to the sector(s) below. Your answer MUST include EVERY member company listed here, each with its markdown link and one-line description taken from the directory above. Do NOT omit, skip, filter, summarise, or recategorise ANY of them — even if a company\'s primary sector is different, if it appears below it is part of this category for the user.\n' +
+      parts.join('\n'),
+  }
 }
 
 /**
@@ -552,6 +562,7 @@ export async function prepareStreamingContextWithEmbedding(
   options: {
     maxSources?: number
     minSimilarity?: number
+    chatbotId?: string
     userMessage?: string
   } = {}
 ): Promise<{ context: string; streamingContext: StreamingChatContext }> {
@@ -614,8 +625,8 @@ export async function prepareStreamingContextWithEmbedding(
 
   // For directory/category queries, append an explicit must-list roster so no
   // member (incl. cross-sector ones) can be dropped from the answer.
-  const rosterDirective = buildDirectoryRosterDirective(relevantChunks, userMessage)
-  if (rosterDirective) context += `\n\n${rosterDirective}`
+  const rosterDirective = buildDirectoryRosterDirective(relevantChunks, userMessage, options.chatbotId)
+  if (rosterDirective) context += `\n\n${rosterDirective.text}`
 
   // Calculate confidence
   const confidenceScore = calculateConfidence(deduplicatedSources)
@@ -624,6 +635,7 @@ export async function prepareStreamingContextWithEmbedding(
   return {
     context,
     streamingContext: {
+      ...(rosterDirective?.iccsSectorList && { iccsSectorList: true }),
       sources: deduplicatedSources,
       confidence,
       confidenceScore,
@@ -640,6 +652,7 @@ export async function prepareStreamingContext(
   options: {
     maxSources?: number
     minSimilarity?: number
+    chatbotId?: string
   } = {}
 ): Promise<{ context: string; streamingContext: StreamingChatContext }> {
   const queryEmbedding = await generateQueryEmbedding(userMessage)
