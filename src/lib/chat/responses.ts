@@ -1,4 +1,5 @@
 import OpenAI from 'openai'
+import { iccsDirectoryFallback } from './iccs'
 import { logger } from '@/lib/logger'
 import { getOpenAI } from '@/lib/openai'
 import { DEFAULT_CHAT_MODEL, chatOutputBudget, responsesReasoning, temperatureParam } from '@/lib/models'
@@ -28,6 +29,7 @@ import { failureNotice, truncationNotice } from '@/lib/chat/notices'
 const TOOL_SCOPE_GUARDRAIL = `\n\nYou have access to the knowledge base context above AND the external tools provided to you (such as web search or connected MCP servers). Use the knowledge base for organization-specific information; use your tools to look up live, external, or up-to-date information that the knowledge base does not contain. When you use a tool result, incorporate it accurately and concisely, and link the page you used inline in the sentence (e.g. [page title](url)) instead of appending bare domain citations. If neither the knowledge base nor your tools can answer the question, say so plainly — never invent facts. Your instructions above set what you may talk about; tools never widen that scope, so do not use them for topics your instructions put out of scope.`
 
 export interface ToolGenerationOptions {
+  chatbotId?: string
   systemPrompt?: string
   model?: string
   /** The bot's temperature; not sent to models that don't accept it. */
@@ -136,6 +138,7 @@ export async function generateChatResponseWithTools(
     })
     content += truncationNotice(userMessage)
   }
+  content += iccsDirectoryFallback(options.chatbotId, content, userMessage)
 
   const usage = response.usage
     ? {
@@ -238,6 +241,7 @@ export async function generateStreamingChatResponseWithTools(
         if (cutOff) logger.warn('Streamed tool answer cut off', { cutOff, model })
         if (!sent.trim()) send(controller, failureNotice(userMessage))
         else if (cutOff) send(controller, truncationNotice(userMessage))
+        send(controller, iccsDirectoryFallback(options.chatbotId, sent, userMessage))
         controller.enqueue(encoder.encode('data: [DONE]\n\n'))
         controller.close()
       } catch (error) {

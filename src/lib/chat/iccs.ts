@@ -1,3 +1,5 @@
+import { looksItalian } from './notices'
+
 // Public bot identifier, never inferred from visitor text or a tenant's documents.
 export const ICCS_BOT_ID = 'cmn93l00d00d713vkdcnkymzn'
 
@@ -16,4 +18,14 @@ export function iccsSectorInstructions(rosters: Map<string, Set<string>>): strin
     'Keep each entry to one short line. Use the directory links directly. No web lookup is needed for the roster itself.',
     ...sectors,
   ].join('\n')
+}
+
+/** Individual ICCS profiles sometimes fail while the directory remains available. */
+export function iccsDirectoryFallback(botId: string | undefined, answer: string, question: string): string {
+  if (botId !== ICCS_BOT_ID || !/\]\(https:\/\/(?:www\.)?italchamber\.org\.sg\/membership-directory\/corporate\/\d+\b/i.test(answer)) return ''
+  if (/\]\(https:\/\/(?:www\.)?italchamber\.org\.sg\/membership-directory\/corporate\/?(?:[?#][^)]*)?\)/i.test(answer)) return ''
+  const directory = 'https://www.italchamber.org.sg/membership-directory/corporate'
+  return looksItalian(question)
+    ? `\n\nSe una scheda non si apre, cerca l’azienda per nome nella [directory dei soci ICCS](${directory}).`
+    : `\n\nIf a profile won’t open, search by company name in the [ICCS member directory](${directory}).`
 }
