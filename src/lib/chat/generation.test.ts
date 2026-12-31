@@ -264,3 +264,50 @@ test('follow-up suggestions: an API failure or empty answer yields null, never a
   assert.equal(await generateFollowUpSuggestions({ botName: 'B', userMessage: 'q', answer: '   ' }), null)
   assert.equal(requests.length, before, 'no request for an empty answer')
 })
+
+test('ICCS service searches consider cross-sector members without forcing unrelated recommendations', async () => {
+  const { buildDirectoryRosterDirective } = await import('./rag')
+  const { ICCS_BOT_ID } = await import('./iccs')
+  const directory = [{ content: [
+    '- accounting, commercialisti → **LEGAL AND ACCOUNTING FIRMS**',
+    '[Sector: LEGAL AND ACCOUNTING FIRMS] **[Alpha](https://example.org/a)** — accounting',
+    '[Sector: BUSINESS SERVICES] [Also relevant to: LEGAL AND ACCOUNTING FIRMS] **[Beta](https://example.org/b)** — bookkeeping',
+    '[Sector: HEALTHCARE] **[Gamma](https://example.org/c)** — medical',
+  ].join('\n') }]
+
+  for (const question of ['Which ICCS corporate members offer accounting services?', 'Quali soci sono commercialisti?']) {
+    const roster = buildDirectoryRosterDirective(directory, question, ICCS_BOT_ID)
+    assert.equal(roster?.iccsSectorList, true)
+    assert.match(roster!.text, /Alpha; Beta/)
+    assert.doesNotMatch(roster!.text, /Gamma|list every one|Do NOT omit/)
+    assert.match(roster!.text, /Omit unrelated companies/)
+    assert.match(roster!.text, /include every member in that category/)
+  }
+  const ordinary = buildDirectoryRosterDirective(directory, 'accounting firms', 'other-bot')
+  assert.match(ordinary!.text, /list every one/)
+  assert.equal(ordinary?.iccsSectorList, undefined)
+  assert.equal(buildDirectoryRosterDirective([], 'accounting firms', ICCS_BOT_ID), null)
+  assert.equal(buildDirectoryRosterDirective(directory, 'Alpha', ICCS_BOT_ID)?.iccsSectorList, undefined)
+})
+
+test('tool calls reserve enough output for ICCS rosters on both chat routes', async () => {
+  const opts = { model: 'gpt-6-luna', tools: [{ type: 'web_search' as const }], iccsSectorList: true }
+  const response = {
+    id: 'r', object: 'response', status: 'completed', model: opts.model,
+    output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Members' }] }],
+    usage: { input_tokens: 60, output_tokens: 2, total_tokens: 62 },
+  }
+  handler = () => sse([
+    { event: 'response.output_text.delta', data: { type: 'response.output_text.delta', delta: 'Members', item_id: 'm', content_index: 0 } },
+    { event: 'response.completed', data: { type: 'response.completed', response } },
+  ])
+  const streamed = await readSse(await generateStreamingChatResponseWithTools('ctx', 'accounting firms', [], opts))
+  assert.equal(streamed.content, 'Members')
+  assert.equal(requests.at(-1)!.body.max_output_tokens, 8192)
+
+  handler = () => Response.json(response)
+  await generateChatResponseWithTools('ctx', 'accounting firms', [], opts)
+  assert.equal(requests.at(-1)!.body.max_output_tokens, 8192)
+  await generateChatResponseWithTools('ctx', 'events', [], { ...opts, iccsSectorList: false })
+  assert.equal(requests.at(-1)!.body.max_output_tokens, CHAT_MAX_COMPLETION_TOKENS)
+})
